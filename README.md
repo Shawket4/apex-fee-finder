@@ -64,7 +64,7 @@ interface FeeFinderOptions {
   syncUrl?: boolean;                    // keep ?company=&terminal=&drop_off= in the URL (default false)
   initial?: { company?: string; terminal?: string; dropOff?: string };
   onChange?: (sel: { company: string; terminal: string; dropOff: string }) => void;
-  feesWithheld?: boolean;               // render every fee as withheld
+  feesWithheld?: boolean;               // render every fee as withheld (else /auth/session decides)
   healthCheck?: boolean;                // footer service-health line (default false)
   session?: boolean;                    // footer "Signed in as … · Sign out" (default false)
   documentTitle?: boolean;              // set document.title (default false)
@@ -106,9 +106,18 @@ and `cache: 'no-store'`.
 
 ### Withheld fees
 
-The server withholds fees from some callers and sends `fee: null` for them.
-When it also says so — `fees_withheld: true` on the `/drop-offs` or `/quote`
-answer — or the host passes `feesWithheld: true`, the finder:
+The server withholds fees from some callers and sends every `fee` as `null`
+for them: a FalconGo user below permission 3, and any company whose fee column
+is not a band. The finder renders a withheld fee as withheld when it knows:
+
+- with a `token` (or `session`), it asks `GET /auth/session` once per mount;
+  `fees: false` there means this user gets no fees. The drop-off list and the
+  card wait for that answer, so they never draw a fee row first and relabel it;
+- the host can say so itself with `feesWithheld: true`;
+- an answer may say so with `fees_withheld: true` (`/drop-offs`, `/quote`;
+  optional, not sent by the service today).
+
+Then the finder:
 
 - shows the fee figure as "— withheld" ("— محجوبة"), not "not recorded";
 - lists drop-offs with their distance only;
@@ -237,7 +246,7 @@ All under `apiBase`; the contract is falcon-fees' `API.md`.
 | `GET /driven?company=&terminal=&drop_off=` | after the quote: the "driven by our trucks" row |
 | `GET /routes?company=&terminal=&drop_off=` | after the quote: the two road routes, their `roads` (with `name_en`) and `road_difference` |
 | `GET /health` | only with `healthCheck` |
-| `GET /auth/session` | only with `session` (a 401 here is not "unauthorized") |
+| `GET /auth/session` | once per mount, with `token` or `session`: `fees` (may this user see fees?) and the footer's username. A 401 here is not "unauthorized" |
 | `POST /auth/logout` | the sign-out form, only with `session` |
 
 Each stage aborts the stages after it, so a slow answer to an older choice can

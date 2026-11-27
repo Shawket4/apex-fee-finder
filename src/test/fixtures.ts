@@ -272,6 +272,8 @@ export interface FakeApiOptions {
   hold?: Set<string>;
   /** Delay every answer by this many ms. */
   delayMs?: number;
+  /** `fees` on /auth/session (default true). */
+  sessionFees?: boolean;
 }
 
 function json(status: number, body: unknown): Response {
@@ -295,7 +297,7 @@ export function fakeApi(opts: FakeApiOptions = {}) {
       case 'health':
         return json(200, { status: 'ok', database: 'ok', mappings: 1234 });
       case 'auth/session':
-        return json(200, { username: 'operator' });
+        return json(200, { username: 'operator', fees: opts.sessionFees ?? true });
       case 'companies':
         return json(200, { data: companies });
       case 'terminals':

@@ -217,6 +217,33 @@ describe('mountFeeFinder', () => {
       expect(card()!.querySelectorAll('.figure .num:not(.is-empty)')).toHaveLength(1); // the distance only
     });
 
+    it('a token user the service gives no fees (fees: false on /auth/session) sees them as withheld', async () => {
+      const api = fakeApi({ sessionFees: false });
+      mount({ fetch: api.fetch, lang: 'en', token: () => 'jwt' });
+      await pick(host, 'ff-company', 'Nile Fuels');
+      await pick(host, 'ff-terminal', 'North Depot');
+      await until(() => !host.querySelector<HTMLInputElement>('#ff-dropoff')!.disabled);
+      expect([...host.querySelectorAll('#ff-dropoff-list .cb-opt-meta')].map((m) => text(m))).toEqual(['70.3 km', '118.0 km']);
+      await pick(host, 'ff-dropoff', 'Station 7');
+      await until(() => state() === 'exact');
+      expect(text(card()!.querySelectorAll('.figure')[1])).toBe('Fee / band—withheld');
+      expect(api.paths().filter((p) => p === 'session')).toHaveLength(1);
+    });
+
+    it('waits for the fee answer before drawing a fee, even when it comes last', async () => {
+      const hold = new Set(['auth/session']);
+      const api = fakeApi({ sessionFees: false, hold });
+      mount({ fetch: api.fetch, lang: 'en', token: () => 'jwt', initial: { company: 'Nile Fuels', terminal: 'North Depot', dropOff: 'Station 7' } });
+      // The drop-off list (fees in each row) holds until the fee answer is in.
+      await until(() => api.paths().includes('drop-offs'));
+      await tick(20);
+      expect(host.querySelector<HTMLInputElement>('#ff-dropoff')!.disabled).toBe(true);
+      expect(api.paths()).not.toContain('quote');
+      api.release();
+      await until(() => state() === 'exact');
+      expect(card()!.querySelector('.figure[data-withheld="true"]')).not.toBeNull();
+    });
+
     it('still says "not recorded" for a plain missing fee', async () => {
       const api = fakeApi();
       mount({ fetch: api.fetch, lang: 'en' });
@@ -247,16 +274,19 @@ describe('mountFeeFinder', () => {
       const api = fakeApi({ base: 'https://fees.example.test/api/' });
       let token: string | null = 'jwt-one';
       mount({ fetch: api.fetch, apiBase: 'https://fees.example.test/api/', token: () => token });
-      await until(() => api.calls.length >= 1);
-      expect(api.calls[0]!.url).toBe('https://fees.example.test/api/companies');
-      expect((api.calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-one');
-      expect(api.calls[0]!.init.credentials).toBe('same-origin');
+      await until(() => api.calls.length >= 2);
+      // With a token, the finder asks once whether this user may see fees.
+      expect(api.calls.map((c) => c.url)).toEqual(['https://fees.example.test/api/auth/session', 'https://fees.example.test/api/companies']);
+      for (const c of api.calls) {
+        expect((c.init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-one');
+        expect(c.init.credentials).toBe('same-origin');
+      }
 
       token = null;
       await pick(host, 'ff-company', 'Nile Fuels');
-      await until(() => api.calls.length >= 2);
-      expect(api.calls[1]!.url).toBe('https://fees.example.test/api/terminals?company=Nile+Fuels');
-      expect((api.calls[1]!.init.headers as Record<string, string>).Authorization).toBeUndefined();
+      await until(() => api.calls.length >= 3);
+      expect(api.calls[2]!.url).toBe('https://fees.example.test/api/terminals?company=Nile+Fuels');
+      expect((api.calls[2]!.init.headers as Record<string, string>).Authorization).toBeUndefined();
     });
 
     it('uses the global fetch when no transport is given', async () => {

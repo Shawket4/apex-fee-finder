@@ -78,9 +78,10 @@ export interface FeeFinderOptions {
      */
     onChange?: (selection: FeeFinderSelection) => void;
     /**
-     * The signed-in user may not see fees. Every fee renders as withheld, even
-     * if an answer carries one. (The server also says so per answer with
-     * `fees_withheld: true`; either is enough.)
+     * The signed-in user may not see fees: every fee renders as withheld, even
+     * if an answer carries one. Usually not needed: with a `token` (or
+     * `session`) the finder asks GET /auth/session, whose `fees: false` does
+     * the same.
      */
     feesWithheld?: boolean;
     /** Footer line with the service's health (GET /health). Default false. */

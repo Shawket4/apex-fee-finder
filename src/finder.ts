@@ -109,9 +109,10 @@ export interface FeeFinderOptions {
    */
   onChange?: (selection: FeeFinderSelection) => void;
   /**
-   * The signed-in user may not see fees. Every fee renders as withheld, even
-   * if an answer carries one. (The server also says so per answer with
-   * `fees_withheld: true`; either is enough.)
+   * The signed-in user may not see fees: every fee renders as withheld, even
+   * if an answer carries one. Usually not needed: with a `token` (or
+   * `session`) the finder asks GET /auth/session, whose `fees: false` does
+   * the same.
    */
   feesWithheld?: boolean;
   /** Footer line with the service's health (GET /health). Default false. */
@@ -293,8 +294,31 @@ export function mountFeeFinder(el: HTMLElement, options: FeeFinderOptions): FeeF
     return t('err.generic');
   }
 
+  /*
+   * May this caller see fees? The service says so on /auth/session (`fees`,
+   * false for a FalconGo user below permission 3) and sends their fees as
+   * null either way; this only decides whether a null reads "withheld" or
+   * "not recorded". Probed once per mount, when there is a session line to
+   * fill or a token (a cookie user of the page always sees fees).
+   */
+  type Who = { username: string | null; fees: boolean | null };
+  const who: Promise<Who> =
+    options.session || options.token
+      ? api.getSession(meta.signal).then(
+          (s): Who => ({
+            username: s && typeof s.username === 'string' && s.username ? s.username : null,
+            fees: typeof s?.fees === 'boolean' ? s.fees : null,
+          }),
+          (): Who => ({ username: null, fees: null }),
+        )
+      : Promise.resolve({ username: null, fees: null });
+  let sessionFees: boolean | null = null;
+  void who.then((w) => {
+    sessionFees = w.fees;
+  });
+
   const withheld = (answer?: { fees_withheld?: boolean } | null) =>
-    options.feesWithheld === true || answer?.fees_withheld === true;
+    options.feesWithheld === true || sessionFees === false || answer?.fees_withheld === true;
 
   /* ------------------------------------------------------------------ */
   /* URL / host ⇄ state                                                  */
@@ -689,7 +713,7 @@ export function mountFeeFinder(el: HTMLElement, options: FeeFinderOptions): FeeF
     setHint(dropoffHint, '');
 
     try {
-      const answer = await api.getDropOffs(company, terminal, signal, { cached: replaying() });
+      const [answer] = await Promise.all([api.getDropOffs(company, terminal, signal, { cached: replaying() }), who]);
       if (signal.aborted) return;
       const list = answer.data;
       dropoffCb.setBusy(false);
@@ -773,7 +797,7 @@ export function mountFeeFinder(el: HTMLElement, options: FeeFinderOptions): FeeF
     renderLoading();
 
     try {
-      const q = await api.getQuote(company, terminal, dropOff, signal, { cached });
+      const [q] = await Promise.all([api.getQuote(company, terminal, dropOff, signal, { cached }), who]);
       if (signal.aborted) return;
       renderQuote(q);
     } catch (e) {
@@ -1709,18 +1733,12 @@ export function mountFeeFinder(el: HTMLElement, options: FeeFinderOptions): FeeF
     const box = refs.sessionEl;
     const user = refs.sessionUserEl;
     if (!box || !user) return;
-    api
-      .getSession(meta.signal, { cached: replaying() })
-      .then((s) => {
-        if (destroyed || !box.isConnected) return;
-        if (s && typeof s.username === 'string' && s.username) {
-          user.textContent = s.username;
-          box.hidden = false;
-        }
-      })
-      .catch(() => {
-        /* not signed in or probe failed: no affordance */
-      });
+    // Not signed in or the probe failed: no affordance.
+    void who.then((w) => {
+      if (destroyed || !box.isConnected || !w.username) return;
+      user.textContent = w.username;
+      box.hidden = false;
+    });
   }
 
   /* ------------------------------------------------------------------ */

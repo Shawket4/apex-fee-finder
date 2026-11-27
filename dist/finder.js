@@ -150,7 +150,17 @@ export function mountFeeFinder(el, options) {
         }
         return t('err.generic');
     }
-    const withheld = (answer) => options.feesWithheld === true || answer?.fees_withheld === true;
+    const who = options.session || options.token
+        ? api.getSession(meta.signal).then((s) => ({
+            username: s && typeof s.username === 'string' && s.username ? s.username : null,
+            fees: typeof s?.fees === 'boolean' ? s.fees : null,
+        }), () => ({ username: null, fees: null }))
+        : Promise.resolve({ username: null, fees: null });
+    let sessionFees = null;
+    void who.then((w) => {
+        sessionFees = w.fees;
+    });
+    const withheld = (answer) => options.feesWithheld === true || sessionFees === false || answer?.fees_withheld === true;
     /* ------------------------------------------------------------------ */
     /* URL / host ⇄ state                                                  */
     /* ------------------------------------------------------------------ */
@@ -485,7 +495,7 @@ export function mountFeeFinder(el, options) {
         dropoffCb.setBusy(true);
         setHint(dropoffHint, '');
         try {
-            const answer = await api.getDropOffs(company, terminal, signal, { cached: replaying() });
+            const [answer] = await Promise.all([api.getDropOffs(company, terminal, signal, { cached: replaying() }), who]);
             if (signal.aborted)
                 return;
             const list = answer.data;
@@ -568,7 +578,7 @@ export function mountFeeFinder(el, options) {
             state.routeKey = null;
         renderLoading();
         try {
-            const q = await api.getQuote(company, terminal, dropOff, signal, { cached });
+            const [q] = await Promise.all([api.getQuote(company, terminal, dropOff, signal, { cached }), who]);
             if (signal.aborted)
                 return;
             renderQuote(q);
@@ -1178,18 +1188,12 @@ export function mountFeeFinder(el, options) {
         const user = refs.sessionUserEl;
         if (!box || !user)
             return;
-        api
-            .getSession(meta.signal, { cached: replaying() })
-            .then((s) => {
-            if (destroyed || !box.isConnected)
+        // Not signed in or the probe failed: no affordance.
+        void who.then((w) => {
+            if (destroyed || !box.isConnected || !w.username)
                 return;
-            if (s && typeof s.username === 'string' && s.username) {
-                user.textContent = s.username;
-                box.hidden = false;
-            }
-        })
-            .catch(() => {
-            /* not signed in or probe failed: no affordance */
+            user.textContent = w.username;
+            box.hidden = false;
         });
     }
     /* ------------------------------------------------------------------ */

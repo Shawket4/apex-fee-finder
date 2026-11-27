@@ -11,11 +11,12 @@
  */
 
 /**
- * The server withholds fees from some callers (a low-permission user, or a
- * company whose fee column is not a band). It always sends `fee: null` then.
- * When it also says so with `fees_withheld: true`, the UI shows the fee as
- * withheld instead of "not recorded", and never prints a fee from that answer
- * even if one slipped through.
+ * The server withholds fees from some callers and sends `fee: null` for them:
+ * a FalconGo user below permission 3 (it says so once, as `fees: false` on
+ * GET /auth/session) or a company whose fee column is not a band (it does not
+ * say so). If an answer ever carries `fees_withheld: true`, the UI shows that
+ * answer's fees as withheld instead of "not recorded", and never prints a fee
+ * from it even if one slipped through. Not sent by the service today.
  */
 export interface FeesWithheld {
   fees_withheld?: boolean;
@@ -210,6 +211,8 @@ export interface Health {
 
 export interface Session {
   username: string;
+  /** false: this caller (a FalconGo user below permission 3) gets every fee as null. */
+  fees?: boolean;
 }
 
 export interface ApiErrorBody {
