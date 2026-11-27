@@ -1,0 +1,1925 @@
+/* ------------------------------------------------------------------
+   apex-fee-finder · the route fee lookup
+
+   Every rule is written inside `.apex-fee-finder { … }` and flattened by
+   scripts/build-css.mjs (lightningcss), so the built dist/style.css only
+   ever matches inside a finder's root and cannot restyle the host app.
+   Leaflet's own CSS is scoped the same way and placed before these rules.
+
+   Theme: the root's own `data-theme` ("light" | "dark", from the theme
+   option), never <html>. Direction and language: the root's `dir` / `lang`.
+   Every rule uses logical properties, so English (LTR) and Arabic (RTL) are
+   the same stylesheet. The map is forced LTR from markup.
+
+   Font: inherited from the host. The finder sets none, so the standalone
+   page's IBM Plex and an app's own font both carry through.
+
+   Layout: the root is a size container (`aff`) and so is the route section
+   (`aff-rv`); breakpoints follow their widths, not the viewport's, so the
+   finder lays out the same in a sidebar layout as on its own page.
+
+   Palette ported from apex-react (src/app/index.css): graphite ground,
+   ink navy for anything actionable, neutrals for everything else. Their
+   `--money` amber is deliberately NOT used here — our "fee" is a band
+   number, not currency. Our semantics map onto the rest of their set:
+     recorded / exact → --success
+     estimated        → --warning
+     errors           → --destructive
+   Tokens are HSL triplets, used as hsl(var(--x)) / hsl(var(--x) / a).
+   ------------------------------------------------------------------ */
+
+.apex-fee-finder {
+  & {
+    color-scheme: light;
+
+    /* --- apex-react light tokens --- */
+    --background: 210 14% 95%;
+    --foreground: 210 17% 9%;
+    --card: 0 0% 100%;
+    --card-foreground: 210 17% 9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 210 17% 9%;
+    --primary: 217 60% 26%;
+    --primary-foreground: 218 57% 97%;
+    --secondary: 210 13% 91%;
+    --secondary-foreground: 210 17% 9%;
+    --muted: 210 13% 91%;
+    --muted-foreground: 210 8% 42%;
+    --accent: 218 38% 92%;
+    --accent-foreground: 217 60% 26%;
+    --destructive: 6 50% 47%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 154 46% 34%;
+    --success-foreground: 0 0% 100%;
+    --warning: 42 79% 30%;
+    --warning-foreground: 0 0% 100%;
+    --border: 213 13% 86%;
+    --input: 213 13% 86%;
+    --ring: 217 60% 26%;
+
+    --radius: 0.75rem;
+    --radius-sm: 0.5rem;
+
+    /* --- this site's semantic aliases on top of the tokens --- */
+    --bg: hsl(var(--background));
+    --surface: hsl(var(--card));
+    --surface-2: hsl(var(--muted));
+    --text: hsl(var(--foreground));
+    --text-2: hsl(var(--foreground) / 0.76);
+    --text-3: hsl(var(--muted-foreground));
+    --line: hsl(var(--border));
+    --line-strong: hsl(210 10% 72%);
+    --focus: hsl(var(--ring));
+    --action: hsl(var(--primary));
+    --action-fg: hsl(var(--primary-foreground));
+    --action-soft: hsl(var(--accent));
+
+    --exact: hsl(var(--success));
+    --exact-ink: hsl(154 46% 26%);
+    --exact-bg: hsl(var(--success) / 0.1);
+    --exact-line: hsl(var(--success) / 0.45);
+
+    --est: hsl(var(--warning));
+    --est-ink: hsl(42 79% 24%);
+    --est-bg: hsl(var(--warning) / 0.1);
+    --est-line: hsl(var(--warning) / 0.55);
+    --est-line-soft: hsl(var(--warning) / 0.3);
+
+    --none: hsl(var(--muted-foreground));
+    --none-bg: hsl(var(--muted));
+
+    --bad: hsl(var(--destructive));
+    --bad-ink: hsl(6 50% 38%);
+    --bad-bg: hsl(var(--destructive) / 0.1);
+    --bad-line: hsl(var(--destructive) / 0.4);
+
+    --shadow: 0 1px 2px hsl(210 17% 9% / 0.04), 0 4px 14px hsl(210 17% 9% / 0.05);
+  }
+
+  &[data-theme='dark'] {
+    color-scheme: dark;
+
+    /* --- apex-react dark tokens --- */
+    --background: 206 23% 6%;
+    --foreground: 210 14% 92%;
+    --card: 213 18% 10%;
+    --card-foreground: 210 14% 92%;
+    --popover: 213 18% 10%;
+    --popover-foreground: 210 14% 92%;
+    --primary: 217 64% 57%;
+    --primary-foreground: 218 50% 3%;
+    --secondary: 215 18% 13%;
+    --secondary-foreground: 210 14% 92%;
+    --muted: 215 18% 13%;
+    --muted-foreground: 208 8% 57%;
+    --accent: 217 33% 15%;
+    --accent-foreground: 216 70% 70%;
+    --destructive: 8 62% 61%;
+    --destructive-foreground: 206 23% 6%;
+    --success: 150 36% 48%;
+    --success-foreground: 206 23% 6%;
+    --warning: 38 65% 57%;
+    --warning-foreground: 206 23% 6%;
+    --border: 212 15% 17%;
+    --input: 212 15% 17%;
+    --ring: 217 64% 57%;
+
+    --text-2: hsl(var(--foreground) / 0.8);
+    --line-strong: hsl(212 12% 30%);
+
+    --exact-ink: hsl(150 40% 68%);
+    --est-ink: hsl(38 70% 72%);
+    --bad-ink: hsl(8 62% 72%);
+
+    --shadow: 0 1px 2px hsl(0 0% 0% / 0.3), 0 4px 16px hsl(0 0% 0% / 0.25);
+  }
+
+  /* ---------- root + reset (inside the finder only) ---------- */
+  & {
+    display: block;
+    container: aff / inline-size;
+    color: var(--text);
+    font-size: 1rem;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+    text-align: start;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  &,
+  & *,
+  & *::before,
+  & *::after {
+    box-sizing: border-box;
+  }
+
+  /* The `hidden` attribute must win over any class that sets `display`. */
+  & [hidden] {
+    display: none !important;
+  }
+
+  & h2,
+  & h3,
+  & p,
+  & dl,
+  & dd,
+  & ol,
+  & ul {
+    margin: 0;
+  }
+
+  & button {
+    font: inherit;
+    color: inherit;
+  }
+
+  & :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+
+  /* ---------- picker ---------- */
+  .picker {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: clamp(1rem, 3vw, 1.5rem);
+  }
+
+  .fields {
+    display: grid;
+    gap: 1.1rem;
+  }
+
+  @container aff (min-width: 38em) {
+    .fields {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+  }
+
+  .field label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-2);
+    margin-block-end: 0.45rem;
+  }
+
+  .step {
+    display: inline-grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text-3);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  /* ---------- combobox ---------- */
+  .cb {
+    position: relative;
+  }
+
+  .cb-input {
+    width: 100%;
+    min-height: 48px;
+    margin: 0;
+    padding-block: 0.7rem;
+    padding-inline: 0.85rem 2.6rem;
+    font: inherit;
+    font-size: 1rem; /* 16px: keeps iOS from zooming the page on focus */
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    appearance: none;
+    -webkit-appearance: none;
+    text-overflow: ellipsis;
+  }
+  .cb-input::placeholder {
+    color: var(--text-3);
+    opacity: 1;
+  }
+  .cb-input:disabled {
+    color: var(--text-3);
+    background: var(--surface-2);
+    border-color: var(--line);
+    cursor: not-allowed;
+  }
+  .cb-input:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+    border-color: var(--focus);
+  }
+
+  .cb-toggle {
+    position: absolute;
+    inset-inline-end: 0.25rem;
+    top: 0;
+    height: 48px;
+    width: 2.2rem;
+    display: grid;
+    place-items: center;
+    background: none;
+    border: 0;
+    color: var(--text-3);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+  }
+  .cb-toggle svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    transition: transform 120ms ease;
+  }
+  .cb.is-open .cb-toggle svg {
+    transform: rotate(180deg);
+  }
+  .cb.is-disabled .cb-toggle {
+    color: var(--line-strong);
+    cursor: not-allowed;
+  }
+  .cb.is-busy .cb-toggle svg {
+    display: none;
+  }
+
+  .cb-pop {
+    position: absolute;
+    inset-inline: 0;
+    top: calc(100% + 4px);
+    z-index: 30;
+    background: hsl(var(--popover));
+    color: hsl(var(--popover-foreground));
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 8px 28px hsl(210 17% 9% / 0.14);
+    overflow: hidden;
+  }
+  .cb-list {
+    max-height: min(22rem, 55vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.25rem;
+  }
+  .cb-group + .cb-group {
+    margin-block-start: 0.25rem;
+    border-block-start: 1px solid var(--line);
+    padding-block-start: 0.25rem;
+  }
+  .cb-group-label {
+    position: sticky;
+    top: -0.25rem;
+    z-index: 1;
+    background: hsl(var(--popover));
+    padding: 0.45rem 0.65rem 0.3rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .cb-opt {
+    display: grid;
+    gap: 0.1rem;
+    padding: 0.6rem 0.65rem;
+    min-height: 44px;
+    border-radius: calc(var(--radius-sm) - 2px);
+    cursor: pointer;
+    color: var(--text);
+  }
+  .cb-opt.is-active {
+    background: var(--action-soft);
+    color: hsl(var(--accent-foreground));
+  }
+  .cb-opt[aria-selected='true'] .cb-opt-label::after {
+    content: '✓';
+    margin-inline-start: 0.45rem;
+    color: var(--action);
+    font-weight: 600;
+  }
+  .cb-opt.is-active[aria-selected='true'] .cb-opt-label::after {
+    color: inherit;
+  }
+  .cb-opt-main {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .cb-opt-label {
+    font-weight: 600;
+    font-size: 0.95rem;
+    unicode-bidi: plaintext;
+  }
+  .cb-opt-tag {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--est-ink);
+    background: var(--est-bg);
+    border-radius: 4px;
+    padding: 0 0.4rem;
+  }
+  .cb-opt-meta {
+    font-size: 0.8125rem;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .cb-opt.is-active .cb-opt-meta {
+    color: inherit;
+    opacity: 0.85;
+  }
+  .cb-empty {
+    padding: 0.9rem 0.75rem;
+    font-size: 0.875rem;
+    color: var(--text-3);
+    text-align: center;
+  }
+
+  /* Phone: the same anchored dropdown, just roomier targets. It is NOT a
+     bottom sheet. A sheet covered the form including this control's own search
+     input, which made a 150-item list unfilterable on a phone, and it is not
+     what the rest of the estate does — the Madar dashboard's select is a
+     Radix popper anchored to its trigger at every width, scrolling within an
+     available-height cap. Anchored is simpler, predictable, and keeps the
+     field (and therefore the search box) on screen. */
+  @media (max-width: 40em) {
+    .cb-list {
+      max-height: min(20rem, 50vh);
+    }
+    .cb-opt {
+      min-height: 48px;
+      padding-block: 0.7rem;
+    }
+  }
+  .hint {
+    min-height: 1.25rem;
+    margin-block-start: 0.4rem;
+    font-size: 0.8125rem;
+    color: var(--text-3);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+  }
+  .hint--error {
+    color: var(--bad-ink);
+  }
+  .hint .retry {
+    appearance: none;
+    background: none;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    padding: 0.1rem 0.6rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    min-height: 28px;
+  }
+
+  /* ---------- result ---------- */
+  .result {
+    margin-block-start: 1.25rem;
+  }
+  .result:focus {
+    outline: none;
+  }
+
+  .card {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: clamp(1rem, 3vw, 1.5rem);
+  }
+
+  .card--idle,
+  .card--loading {
+    color: var(--text-3);
+  }
+
+  .idle-text {
+    max-width: 36rem;
+  }
+
+  /* The one place colour carries meaning: a solid success rule = a recorded
+     row, a dashed warning rule = an inference. Both also say so in words. */
+  .card--exact {
+    border-color: var(--exact-line);
+    border-block-start: 4px solid var(--exact);
+  }
+  .card--estimate {
+    border: 1px dashed var(--est-line);
+    border-block-start: 4px dashed var(--est);
+  }
+  .card--unknown {
+    border-block-start: 4px solid var(--line-strong);
+  }
+  .card--error {
+    border-color: var(--bad-line);
+    border-block-start: 4px solid var(--bad);
+  }
+
+  .card-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-block-end: 1.25rem;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    align-self: flex-start;
+    padding-block: 0.3rem;
+    padding-inline: 0.55rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  .badge::before {
+    content: '';
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 999px;
+    background: currentColor;
+    flex: none;
+  }
+  .badge--exact {
+    background: var(--exact-bg);
+    color: var(--exact-ink);
+  }
+  .badge--estimate {
+    background: var(--est-bg);
+    color: var(--est-ink);
+  }
+  .badge--estimate::before {
+    background: none;
+    border: 2px dashed currentColor;
+    width: 0.6rem;
+    height: 0.6rem;
+  }
+  .badge--unknown {
+    background: var(--none-bg);
+    color: var(--none);
+  }
+  .badge--unknown::before {
+    background: none;
+    border: 2px solid currentColor;
+  }
+  .badge--error {
+    background: var(--bad-bg);
+    color: var(--bad-ink);
+  }
+
+  .route {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.5rem;
+    color: var(--text-2);
+    font-size: 0.95rem;
+  }
+  .route .company {
+    color: var(--text-3);
+  }
+  .route .company::after {
+    content: '·';
+    margin-inline-start: 0.5rem;
+    color: var(--line-strong);
+  }
+  .route .place {
+    color: var(--text);
+    font-weight: 600;
+    unicode-bidi: plaintext;
+  }
+  .route .arrow {
+    color: var(--text-3);
+  }
+
+  /* headline figures */
+  .figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+    gap: 1rem 2rem;
+    padding-block: 1.1rem;
+    border-block: 1px solid var(--line);
+  }
+  .figure dt {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-3);
+    letter-spacing: 0.02em;
+    margin-block-end: 0.25rem;
+  }
+  &[lang='en'] .figure dt {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .figure dd {
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    line-height: 1;
+    direction: ltr; /* a figure reads left-to-right in both languages */
+    justify-content: flex-start;
+  }
+  &[dir='rtl'] .figure dd {
+    justify-content: flex-end;
+  }
+  .figure .num {
+    font-size: clamp(2.25rem, 7vw, 3rem);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .figure .unit {
+    font-size: 1.05rem;
+    color: var(--text-2);
+  }
+  .figure .approx {
+    font-size: 1.6rem;
+    color: var(--est);
+    font-weight: 600;
+    align-self: center;
+  }
+  .card--estimate .figure .num {
+    color: var(--est-ink);
+  }
+  .card--exact .figure .num {
+    color: var(--text);
+  }
+  .figure .num.is-empty {
+    color: var(--text-3);
+    font-weight: 400;
+  }
+  /* A fee the server withheld: the dash, and the word for why. */
+  .figure .withheld {
+    align-self: center;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-3);
+    unicode-bidi: isolate;
+  }
+
+  .card-foot {
+    margin-block-start: 1.1rem;
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+
+  /* estimate-specific */
+  .estimate-lede {
+    margin-block-start: -0.4rem;
+    margin-block-end: 1rem;
+    color: var(--text-2);
+    font-size: 0.95rem;
+    max-width: 38rem;
+  }
+
+  .signal {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.9rem;
+    margin-block-start: 1.1rem;
+  }
+
+  .conf {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--est-ink);
+    background: var(--est-bg);
+    border-radius: 999px;
+    padding-block: 0.25rem;
+    padding-inline: 0.5rem 0.65rem;
+  }
+  .conf-dots {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .conf-dots i {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 999px;
+    border: 1.5px solid var(--est);
+    display: inline-block;
+  }
+  .conf-dots i.on {
+    background: var(--est);
+  }
+
+  .method {
+    font-size: 0.9rem;
+    color: var(--text-2);
+  }
+  .method b {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .method-desc {
+    margin-block-start: 0.6rem;
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+
+  /* English text composed by the service; labelled, isolated, left-to-right. */
+  .source-detail {
+    margin-block-start: 0.75rem;
+    padding: 0.6rem 0.8rem;
+    border-inline-start: 3px solid var(--line);
+    background: hsl(var(--muted) / 0.5);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    font-size: 0.9rem;
+    color: var(--text);
+    text-align: start;
+  }
+  .source-detail .source-label {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-block-end: 0.2rem;
+  }
+  &[dir='rtl'] .source-detail .source-label {
+    direction: rtl;
+    text-align: start;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  /* cross-check */
+  .crosscheck {
+    margin-block-start: 1.2rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.25rem;
+  }
+  .crosscheck h3,
+  .basis h3,
+  .map-section h3 {
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-3);
+  }
+  &[lang='en'] .crosscheck h3,
+  &[lang='en'] .basis h3,
+  &[lang='en'] .map-section h3 {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .crosscheck p {
+    font-size: 0.95rem;
+    color: var(--text-2);
+  }
+  .crosscheck b {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .crosscheck--conflict {
+    border-color: var(--est-line);
+    background: var(--est-bg);
+  }
+  .crosscheck--conflict p,
+  .crosscheck--conflict b {
+    color: var(--est-ink);
+  }
+  .crosscheck .verdict {
+    font-weight: 600;
+  }
+
+  /* driven by our trucks */
+  .driven {
+    margin-block-start: 1.2rem;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    display: grid;
+    gap: 0.3rem;
+  }
+  .driven h3 {
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-3);
+  }
+  &[lang='en'] .driven h3 {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .driven-figure {
+    font-size: 0.95rem;
+    color: var(--text-2);
+  }
+  .driven-figure b {
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+  .driven-meta,
+  .driven-how,
+  .driven-note {
+    font-size: 0.85rem;
+    color: var(--text-3);
+  }
+  .driven-verdict {
+    font-size: 0.95rem;
+    color: var(--text-2);
+  }
+  .driven--agree .driven-verdict {
+    color: var(--text);
+  }
+  .driven--conflict {
+    border-color: var(--est-line);
+    background: var(--est-bg);
+  }
+  .driven--conflict .driven-verdict {
+    color: var(--est-ink);
+    font-weight: 600;
+  }
+  .driven[data-state='loading'] .driven-note {
+    animation: aff-driven-pulse 1.4s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .driven[data-state='loading'] .driven-note {
+      animation: none;
+    }
+  }
+
+  /* basis list */
+  .basis {
+    margin-block-start: 1.4rem;
+  }
+  .basis ol {
+    list-style: none;
+    padding: 0;
+    margin-block-start: 0.6rem;
+    display: grid;
+    gap: 0.6rem;
+  }
+  .basis li {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--est-line-soft);
+    border-radius: var(--radius-sm);
+    display: grid;
+    gap: 0.35rem;
+  }
+  .basis li:first-child {
+    border-inline-start-color: var(--est);
+  }
+  .basis-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem 0.75rem;
+    font-size: 0.9rem;
+  }
+  .basis-head .what {
+    font-weight: 600;
+  }
+  .basis-head .conf-text {
+    font-size: 0.78rem;
+    color: var(--est-ink);
+    font-weight: 600;
+  }
+  .basis-head .nums {
+    margin-inline-start: auto;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .basis .source-detail {
+    margin-block-start: 0.2rem;
+  }
+  .basis .ref {
+    font-size: 0.8125rem;
+    color: var(--text-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.45rem;
+    align-items: baseline;
+  }
+  .basis .ref .tag {
+    color: var(--exact-ink);
+    background: var(--exact-bg);
+    border-radius: 4px;
+    padding: 0 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+  .basis .ref .place {
+    color: var(--text-2);
+    font-weight: 600;
+    unicode-bidi: plaintext;
+  }
+
+  /* unknown */
+  .reason {
+    font-size: 1.05rem;
+    color: var(--text);
+    max-width: 38rem;
+  }
+  .card--unknown .muted,
+  .card--error .muted {
+    margin-block-start: 0.6rem;
+    color: var(--text-3);
+    font-size: 0.9rem;
+  }
+
+  /* error card */
+  .card--error .msg {
+    font-size: 1rem;
+    color: var(--text);
+  }
+  .card--error .retry {
+    margin-block-start: 0.9rem;
+    appearance: none;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    padding: 0.55rem 1rem;
+    min-height: 44px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* loading */
+  .skeleton {
+    display: grid;
+    gap: 0.8rem;
+  }
+  .skeleton .bar {
+    height: 0.9rem;
+    border-radius: 4px;
+    background: var(--surface-2);
+  }
+  .skeleton .bar.big {
+    height: 2.6rem;
+    width: 55%;
+  }
+  .skeleton .bar.w40 {
+    width: 40%;
+  }
+  .skeleton .bar.w70 {
+    width: 70%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .skeleton .bar {
+      animation: aff-pulse 1.4s ease-in-out infinite;
+    }
+  }
+  .loading-text {
+    margin-block-start: 0.9rem;
+    font-size: 0.875rem;
+  }
+
+  /* ---------- note + footer ---------- */
+  .note {
+    margin-block-start: 1.5rem;
+    padding: 0.9rem 1rem;
+    border-inline-start: 3px solid var(--line-strong);
+    color: var(--text-2);
+    font-size: 0.9rem;
+    max-width: 40rem;
+  }
+  .note strong {
+    color: var(--text);
+  }
+
+  .foot {
+    margin-block-start: 2.5rem;
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--line);
+    color: var(--text-3);
+    font-size: 0.8125rem;
+    display: grid;
+    gap: 0.3rem;
+  }
+  .health {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .health::before {
+    content: '';
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--line-strong);
+    flex: none;
+  }
+  .health[data-state='ok']::before {
+    background: var(--exact);
+  }
+  .health[data-state='bad']::before {
+    background: var(--bad);
+  }
+  .health[data-state='bad'] {
+    color: var(--bad-ink);
+  }
+
+  .session {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+  .session strong {
+    color: var(--text-2);
+    font-weight: 600;
+  }
+  .inline-form {
+    display: inline;
+    margin: 0;
+  }
+  .linkish {
+    appearance: none;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    color: var(--action);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    min-height: 28px;
+  }
+  .linkish:hover {
+    color: var(--text);
+  }
+
+  /* ---------- map (supplementary) ---------- */
+  .map-section {
+    margin-block-start: 1.4rem;
+  }
+  .map-slot {
+    margin-block-start: 0.6rem;
+  }
+  .map-placeholder,
+  .map-host {
+    height: clamp(240px, 48vw, 340px);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .map-placeholder {
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    font-size: 0.875rem;
+  }
+  .map-failed {
+    padding: 0.75rem 0.9rem;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-2);
+    font-size: 0.875rem;
+  }
+  .map-frame {
+    position: relative;
+    direction: ltr;
+  }
+  .map-host {
+    isolation: isolate; /* keep Leaflet's z-indexes inside the card */
+    overflow: hidden;
+    direction: ltr;
+  }
+  .map-host:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .map-tilenote {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 650;
+    max-width: 85%;
+    padding: 0.5rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 0.8125rem;
+    text-align: center;
+    pointer-events: none;
+  }
+  .map-note {
+    margin-block-start: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+
+  /* Road routes (Valhalla): the selected one bold, the other faint and dashed,
+     and the stretches where they take different roads haloed and numbered. */
+  & {
+    --route-best: hsl(154 52% 30%);
+    --route-truck: hsl(217 72% 46%);
+    --route-diff: hsl(330 82% 56%);
+  }
+  &[data-theme='dark'] {
+    --route-best: hsl(154 50% 52%);
+    --route-truck: hsl(214 85% 66%);
+    --route-diff: hsl(330 85% 66%);
+  }
+  path.road-route--best {
+    stroke: var(--route-best);
+  }
+  path.road-route--truck {
+    stroke: var(--route-truck);
+  }
+  path.road-route-diff {
+    stroke: var(--route-diff);
+  }
+  .diff-badge {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    border: 2px solid #fff;
+    background: var(--route-diff);
+    color: #fff;
+    font-weight: 700;
+    font-size: 11px;
+    line-height: 1;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+    box-sizing: border-box;
+  }
+  .leaflet-tooltip.route-label {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+    unicode-bidi: plaintext;
+    white-space: nowrap;
+  }
+  .leaflet-tooltip.route-label--best {
+    border-color: var(--route-best);
+    border-inline-start-width: 4px;
+  }
+  .leaflet-tooltip.route-label--truck {
+    border-color: var(--route-truck);
+    border-inline-start-width: 4px;
+  }
+  .route-status {
+    margin-block: 0.25rem 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+  .route-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block: 0.25rem 0.6rem;
+  }
+  .route-switch__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .route-switch__btn:hover:not(:disabled) {
+    border-color: var(--line-strong);
+  }
+  .route-switch__btn[aria-pressed='true'] {
+    border-color: var(--action);
+    background: var(--action-soft);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .route-switch__btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .route-switch__btn:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .route-switch__swatch {
+    width: 18px;
+    height: 4px;
+    border-radius: 2px;
+    flex: none;
+  }
+  .route-switch__btn--best .route-switch__swatch {
+    background: var(--route-best);
+  }
+  .route-switch__btn--truck .route-switch__swatch {
+    background: var(--route-truck);
+  }
+  .route-switch__km {
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    unicode-bidi: isolate;
+  }
+  .route-notes {
+    display: grid;
+    gap: 0.25rem;
+    margin-block-start: 0.6rem;
+    font-size: 0.875rem;
+    color: var(--text-2);
+  }
+  .route-notes p {
+    margin: 0;
+  }
+  .route-notes__meta,
+  .route-notes__diff {
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+  .route-notes__diff--has::before {
+    content: '';
+    display: inline-block;
+    width: 14px;
+    height: 8px;
+    margin-inline-end: 0.4rem;
+    border-radius: 4px;
+    background: var(--route-diff);
+    opacity: 0.6;
+    vertical-align: middle;
+  }
+
+  /* ---------- the route (front and centre) ----------
+     Its own section between the pickers and the fee card: the map, the two
+     road routes side by side as the toggle, where they differ, and the major
+     roads of the selected one. Navy rule on top: the one actionable block.
+     On wide screens it breaks out of the reading column so the map is big and
+     the road list sits beside it. */
+  .route-view {
+    margin-block-start: 1.25rem;
+    container: aff-rv / inline-size;
+    --rv-wide: min(76rem, calc(100vw - 64px));
+    --rv-map-h: clamp(300px, 72vw, 440px);
+  }
+  .rv {
+    display: grid;
+    gap: 1rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-block-start: 4px solid var(--action);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: clamp(1rem, 2.6vw, 1.5rem);
+  }
+  .rv--empty {
+    gap: 0.4rem;
+  }
+  .rv-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+  }
+  .rv-title {
+    font-size: clamp(1.25rem, 3vw, 1.5rem);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+  }
+  .rv .route-status {
+    margin: 0;
+  }
+
+  /* The toggle: one card per route, side by side at every width, carrying
+     the route's figures. */
+  .rv-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+  }
+  .rv-choice {
+    display: grid;
+    align-content: start;
+    gap: 0.3rem;
+    min-width: 0;
+    padding: 0.75rem 0.9rem 0.8rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text-2);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+  .rv-choice:hover:not(:disabled) {
+    border-color: var(--action);
+  }
+  .rv-choice[aria-pressed='true'] {
+    border-color: var(--action);
+    background: var(--action-soft);
+    box-shadow: inset 0 0 0 1px var(--action);
+    color: var(--text);
+  }
+  .rv-choice:disabled {
+    cursor: not-allowed;
+    background: var(--surface-2);
+    border-color: var(--line);
+  }
+  .rv-choice:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .rv-choice__name {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .rv-choice .route-switch__swatch {
+    width: 22px;
+    height: 5px;
+  }
+  .rv-choice__figs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.75rem;
+    color: var(--text-2);
+  }
+  .rv-choice__km {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.3rem;
+    direction: ltr; /* a figure reads left-to-right in both languages */
+  }
+  .rv-choice__km b {
+    font-size: clamp(1.6rem, 5vw, 2.25rem);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--text);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .rv-choice__km .unit {
+    font-size: 1rem;
+  }
+  .rv-choice__time {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .rv-choice__sub,
+  .rv-choice__missing {
+    font-size: 0.8125rem;
+    color: var(--text-3);
+  }
+
+  /* Where the two routes differ, road by road: the pink of the map's
+     different-road halos. */
+  .rv-diff {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.75rem 0.95rem;
+    border: 1px solid color-mix(in srgb, var(--route-diff) 45%, transparent);
+    border-inline-start: 4px solid var(--route-diff);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--route-diff) 8%, var(--surface));
+    font-size: 0.925rem;
+    color: var(--text);
+  }
+  .rv-diff h3,
+  .rv-roads__head h3 {
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-3);
+  }
+  &[lang='en'] .rv-diff h3,
+  &[lang='en'] .rv-roads__head h3 {
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .rv-diff b {
+    font-weight: 600;
+  }
+  .rv-diff--same {
+    border-inline-start-color: var(--exact);
+    border-color: var(--exact-line);
+    background: var(--exact-bg);
+  }
+
+  /* Map and road list: stacked (map first), side by side on wide screens. */
+  .rv-body {
+    display: grid;
+    gap: 1rem;
+    grid-template-areas: 'map' 'roads';
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rv-map {
+    grid-area: map;
+    min-width: 0;
+  }
+  .rv-roads {
+    grid-area: roads;
+    min-width: 0;
+  }
+  .rv-roads:empty {
+    display: none;
+  }
+  .route-view .map-placeholder,
+  .route-view .map-host {
+    height: var(--rv-map-h);
+  }
+  .route-view .map-note {
+    margin: 0;
+  }
+  .rv .route-notes {
+    margin: 0;
+  }
+
+  .rv-roads__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 32px;
+    margin-block-end: 0.35rem;
+  }
+  .rv-whole {
+    appearance: none;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    padding: 0.2rem 0.75rem;
+    min-height: 32px;
+    cursor: pointer;
+  }
+  .rv-whole:hover {
+    border-color: var(--action);
+    color: var(--text);
+  }
+  .rv-roads__none {
+    padding: 0.75rem 0.9rem;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-2);
+    font-size: 0.875rem;
+  }
+  .rv-roads__hint {
+    margin-block-start: 0.5rem;
+    font-size: 0.78rem;
+    color: var(--text-3);
+  }
+  .rv-roads--best {
+    --rv-line: var(--route-best);
+    --rv-ink: #fff;
+  }
+  .rv-roads--truck {
+    --rv-line: var(--route-truck);
+    --rv-ink: #fff;
+  }
+  &[data-theme='dark'] .rv-roads--best,
+  &[data-theme='dark'] .rv-roads--truck {
+    --rv-ink: hsl(206 23% 6%);
+  }
+
+  /* The list reads like a trip: terminal, numbered roads on the route's own
+     colour, drop-off. A faint spine joins the badges. */
+  .road-steps {
+    position: relative;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .road-steps::before {
+    content: '';
+    position: absolute;
+    inset-block: 18px;
+    inset-inline-start: 20px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--rv-line);
+    opacity: 0.35;
+  }
+  .road-step,
+  .road-end {
+    position: relative;
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.65rem;
+    padding-block: 0.5rem;
+    padding-inline: 0.45rem 0.6rem;
+  }
+  .road-step {
+    width: 100%;
+    min-height: 48px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .road-step:hover,
+  .road-step.is-active {
+    background: var(--action-soft);
+  }
+  .road-step[aria-current='location'] {
+    background: var(--action-soft);
+    box-shadow: inset 0 0 0 1px var(--action);
+  }
+  .road-step:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 0;
+  }
+  .road-step__n {
+    justify-self: center;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background: var(--rv-line);
+    color: var(--rv-ink);
+    font-weight: 700;
+    font-size: 12px;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 0 0 3px var(--surface);
+  }
+  .road-step:hover .road-step__n,
+  .road-step.is-active .road-step__n {
+    box-shadow: 0 0 0 3px var(--action-soft);
+  }
+  .road-step__main {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+  /* Inline, not flex: an Arabic name in the English list then wraps along the
+     list's own direction instead of becoming a right-aligned block. */
+  .road-step__name {
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .road-step__name .road-ref {
+    margin-inline-start: 0.15rem;
+  }
+  .road-step__kind {
+    font-size: 0.78rem;
+    color: var(--text-3);
+  }
+  .road-step__km {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    unicode-bidi: isolate;
+  }
+  .road-name {
+    unicode-bidi: isolate;
+  }
+  .road-name--none {
+    font-weight: 500;
+    color: var(--text-2);
+  }
+  /* A road number as a plate. */
+  .road-ref {
+    display: inline-block;
+    padding: 0 0.4rem;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+    unicode-bidi: isolate;
+    white-space: nowrap;
+  }
+  .road-end {
+    grid-template-columns: 30px minmax(0, 1fr);
+    min-height: 44px;
+  }
+  .road-end .pin {
+    justify-self: center;
+    position: relative;
+    box-shadow: 0 0 0 3px var(--surface);
+  }
+  .road-end__text {
+    display: grid;
+    line-height: 1.3;
+  }
+  .road-end__name {
+    font-weight: 600;
+  }
+  .road-end__role {
+    font-size: 0.78rem;
+    color: var(--text-3);
+  }
+
+  /* The numbered markers on the map: where the route joins each road. */
+  .road-badge {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    border: 2px solid #fff;
+    color: #fff;
+    font-weight: 700;
+    font-size: 11px;
+    line-height: 1;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+    box-sizing: border-box;
+    transition: transform 120ms ease;
+  }
+  .road-badge--best {
+    background: var(--route-best);
+  }
+  .road-badge--truck {
+    background: var(--route-truck);
+  }
+  &[data-theme='dark'] .road-badge {
+    color: hsl(206 23% 6%);
+  }
+  .road-marker.is-active .road-badge {
+    transform: scale(1.3);
+    box-shadow: 0 0 0 3px var(--focus), 0 1px 4px rgb(0 0 0 / 0.35);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .road-badge {
+      transition: none;
+    }
+  }
+  path.road-focus--best {
+    stroke: var(--route-best);
+  }
+  path.road-focus--truck {
+    stroke: var(--route-truck);
+  }
+
+  /* The standalone page (layout 'page'): the finder is the reading column,
+     and on wide screens the route section breaks out of it so the map is big
+     and the list sits beside it. Embedded (layout 'fill'), the finder fills
+     its container and nothing breaks out. */
+  @media (min-width: 64em) {
+    &.aff--page .route-view {
+      width: var(--rv-wide);
+      margin-inline: calc((100% - var(--rv-wide)) / 2);
+    }
+  }
+
+  /* Side by side once the route section itself is wide enough (60em is what
+     the page's breakout gives it at a 64em viewport). */
+  @container aff-rv (min-width: 60em) {
+    .rv {
+      --rv-map-h: clamp(440px, 64vh, 580px);
+    }
+    /* Map first, list after, as in the markup: keyboard order matches. */
+    .rv-body {
+      grid-template-areas: 'map roads';
+      grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+      align-items: start;
+    }
+    .rv-body--no-roads {
+      grid-template-areas: 'map';
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .rv-roads {
+      max-height: var(--rv-map-h);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-inline-end: 0.25rem;
+    }
+    .rv-roads:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+    .rv-roads__head {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--surface);
+    }
+  }
+
+  /* On a phone map the route's km/time label covers the road markers, and
+     the toggle cards right above already say it. */
+  @container aff (max-width: 38em) {
+    .route-view .leaflet-tooltip.route-label--best,
+    .route-view .leaflet-tooltip.route-label--truck {
+      display: none;
+    }
+  }
+
+  @container aff (max-width: 24em) {
+    .rv-choice {
+      padding: 0.65rem 0.7rem;
+    }
+    .rv-choice__name {
+      font-size: 0.8125rem;
+    }
+  }
+
+  /* Dark theme: invert the raster tiles only. Markers, labels, lines and popups
+     live in other panes and keep their real colours. */
+  &[data-theme='dark'] .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.75);
+  }
+
+  /* Leaflet chrome, themed with our tokens */
+  .leaflet-container {
+    font-family: inherit;
+    font-size: 0.8125rem;
+    background: var(--surface-2);
+  }
+  .leaflet-bar a {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--line-strong);
+  }
+  .leaflet-bar a:hover,
+  .leaflet-bar a:focus {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .leaflet-bar a.leaflet-disabled {
+    color: var(--text-3);
+    background: var(--surface-2);
+  }
+  .leaflet-touch .leaflet-bar {
+    border: 1px solid var(--line-strong);
+  }
+  .leaflet-container .leaflet-control-attribution {
+    background: var(--surface);
+    color: var(--text-3);
+    font-size: 10px;
+    opacity: 0.92;
+  }
+  .leaflet-container .leaflet-control-attribution a {
+    color: var(--text-2);
+  }
+  .leaflet-container a.leaflet-popup-close-button {
+    color: var(--text-3);
+  }
+  .leaflet-popup-content-wrapper,
+  .leaflet-popup-tip {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  .leaflet-popup-content {
+    margin: 10px 14px;
+    line-height: 1.4;
+  }
+  .pop-title {
+    font-weight: 600;
+    unicode-bidi: plaintext;
+  }
+  .pop-role {
+    font-size: 0.75rem;
+    color: var(--text-3);
+  }
+  .pop-line {
+    margin-block-start: 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--text-2);
+  }
+
+  /* Popup card, matching apex-react's tracking tooltip: the title row carries
+     a small bordered icon button, not a full-width call to action. A map pin's
+     popup is a glance, not a form. */
+  .pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .pop-title {
+    font-weight: 600;
+    min-width: 0;
+  }
+  .pop-gmaps {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid hsl(var(--border));
+    background: hsl(var(--card));
+    color: hsl(var(--primary));
+    text-decoration: none;
+  }
+  .pop-gmaps:hover {
+    border-color: hsl(var(--primary));
+  }
+
+  /* polylines: colours from tokens (CSS `stroke` overrides the SVG attribute) */
+  path.route-line {
+    stroke: var(--exact);
+  }
+  path.route-line--est,
+  path.basis-line {
+    stroke: var(--est);
+  }
+
+  /* markers: inline, no image assets */
+  .leaflet-marker-icon.pin-wrap {
+    background: none;
+    border: 0;
+  }
+  .leaflet-marker-icon:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 999px;
+  }
+  .pin {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 2px solid #fff;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+    font-weight: 600;
+    font-size: 11px;
+    line-height: 1;
+    color: #fff;
+    box-sizing: border-box;
+  }
+  .pin--terminal {
+    background: hsl(210 17% 20%);
+    border-radius: 6px;
+  }
+  .pin--dropoff {
+    background: var(--exact);
+  }
+  .pin--dropoff-est {
+    background: var(--est);
+    border-style: dashed;
+  }
+  .pin--basis {
+    width: 22px;
+    height: 22px;
+    margin: 2px;
+    background: var(--surface);
+    color: var(--est-ink);
+    border: 2px dashed var(--est);
+    font-size: 10px;
+  }
+  .leaflet-tooltip.pin-label {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: none;
+    unicode-bidi: plaintext;
+  }
+  .leaflet-tooltip.pin-label::before {
+    display: none;
+  }
+  .leaflet-tooltip.pin-label--basis {
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+
+  /* ---------- small screens ---------- */
+  @container aff (max-width: 24em) {
+    .figures {
+      grid-template-columns: 1fr;
+    }
+    .basis-head .nums {
+      margin-inline-start: 0;
+      width: 100%;
+    }
+  }
+
+  @media print {
+    .picker,
+    .foot,
+    .map-slot,
+    .map-frame,
+    .rv-choices,
+    .rv-whole {
+      display: none;
+    }
+    .card {
+      box-shadow: none;
+    }
+  }
+
+}
+
+/* Keyframe names are global: prefixed so they never replace a host's own
+   (Tailwind ships a `pulse`). */
+@keyframes aff-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes aff-driven-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}

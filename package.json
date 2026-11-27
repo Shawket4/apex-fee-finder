@@ -1,0 +1,46 @@
+{
+  "name": "apex-fee-finder",
+  "version": "0.1.0",
+  "description": "Apex route fee lookup UI (pickers, result card, map, route section), shared by the fee-finder page, the office dashboard and the garage app.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shawket4/apex-fee-finder.git"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/build-css.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:dist": "npm run build && git diff --exit-code -- dist && test -z \"$(git status --porcelain -- dist)\""
+  },
+  "peerDependencies": {
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "@types/leaflet": "1.9.22",
+    "jsdom": "^27.0.1",
+    "leaflet": "1.9.4",
+    "lightningcss": "1.33.0",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}
